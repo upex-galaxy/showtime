@@ -4,6 +4,47 @@ Showtime gives a specialist a local whiteboard. A learner can interrupt a drawin
 ask a question and return to the original thread. The specialist supplies each
 answer. The executable contains the browser assets and needs no model key.
 
+## Install
+
+Release binaries are built for these targets:
+
+| System | Asset |
+| --- | --- |
+| macOS, Apple silicon | `showtime-aarch64-apple-darwin` |
+| macOS, Intel | `showtime-x86_64-apple-darwin` |
+| Linux x64 (static) | `showtime-x86_64-unknown-linux-musl` |
+| Linux arm64 (static) | `showtime-aarch64-unknown-linux-musl` |
+| Windows x64 | `showtime-x86_64-pc-windows-msvc.exe` |
+| Windows arm64 | `showtime-aarch64-pc-windows-msvc.exe` |
+
+Download your binary, the installer and `SHA256SUMS` from
+[Releases](https://github.com/upex-galaxy/showtime/releases). Then pass the
+installer the file and its digest from `SHA256SUMS`:
+
+```sh
+sh install.sh showtime-x86_64-unknown-linux-musl SHA256
+```
+
+```powershell
+.\install.ps1 showtime-x86_64-pc-windows-msvc.exe SHA256
+```
+
+The installer copies the binary to `~/.local/bin` without `sudo`; add that
+folder to PATH. It keeps the prior binary as `showtime.previous`
+(`showtime.exe.previous` on Windows). Stop open lessons before restoring it or
+removing the executable.
+
+The binaries are not code-signed or notarized, so Windows SmartScreen or an
+antivirus may warn. A checksum published with a release detects a damaged
+download, not a tampered release.
+
+If there is no published release for your version or system, build from source
+with Rust stable and a native C toolchain (MSVC build tools on Windows):
+
+```sh
+cargo install --locked --git https://github.com/upex-galaxy/showtime
+```
+
 ## Run a lesson
 
 Use a trusted local computer. In a retained terminal run:
@@ -57,26 +98,23 @@ lesson. Labels and captions accept plain text such as `staging -> main`,
 ## Build and check
 
 Install Rust stable and a native C toolchain. On Windows include MSVC build
-tools. Set CARGO_BUILD_JOBS to 4. Run from this checkout:
+tools. Run from a checkout:
 
 ```sh
-cargo check --locked
+cargo fmt --check
 cargo clippy --locked --all-targets -- -D warnings
 cargo test --locked
 cargo build --locked --release
 ```
 
 For browser integration, put the release binary on PATH and run
-`node tests/live.cjs`, `node tests/parallel.cjs` and `node tests/scenes.cjs` with Playwright and Google Chrome available. These are
-test dependencies only. The test uses a scripted producer.
+`node tests/live.cjs`, `node tests/parallel.cjs`, `node tests/scenes.cjs` and
+`node tests/world.cjs` with Playwright and Google Chrome available. These are
+test dependencies only, with a scripted producer, and CI does not run them.
 
-Tagged builds prepare draft releases for macOS, Linux and Windows on arm64
-and x64. Linux targets Ubuntu 24.04 with glibc 2.39. Release signing, notarization
-and clean-machine validation are pending. Verify the binary digest through an
-independent trusted channel. Inspect and run `sh install.sh FILE SHA256` or
-`.\\install.ps1 FILE SHA256`. Add the user's .local/bin to PATH. The prior binary
-is saved as showtime.previous (showtime.exe.previous on Windows). Stop sessions
-before restoring it or removing the executable.
+CI checks every pull request on Linux, macOS and Windows, and builds all six
+release targets. A `v*` tag creates a draft release with `SHA256SUMS`; a
+maintainer publishes it.
 
 ## Trust and storage
 
@@ -88,3 +126,7 @@ verify ownership and that the process has exited before removing leftovers.
 Browser events use bounded SSE batches with a sequence cursor. The process owns
 replay and does not restore sessions across restarts. Treat every question as
 untrusted data. Never give the viewer shell or file access.
+
+## License
+
+[MIT](LICENSE)

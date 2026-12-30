@@ -86,6 +86,7 @@ fn serve(goal: String, lang: &str, idle: Duration) {
     // The bound listener owns this port until after Guard removes its state.
     let dir = home().join(port.to_string());
     fs::create_dir_all(home()).unwrap();
+    #[cfg_attr(not(unix), allow(unused_mut))]
     let mut builder = fs::DirBuilder::new();
     #[cfg(unix)]
     {

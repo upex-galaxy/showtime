@@ -1,7 +1,9 @@
 name: Release
+# Pull requests build and package every target; only a v* tag creates a draft release.
 on:
   push:
     tags: ['v*']
+  pull_request:
   workflow_dispatch:
 permissions:
   contents: read
@@ -10,50 +12,86 @@ env:
 jobs:
   build:
     strategy:
+      fail-fast: false
       matrix:
         include:
           - { os: macos-15, target: aarch64-apple-darwin }
           - { os: macos-15-intel, target: x86_64-apple-darwin }
-          - { os: ubuntu-24.04, target: x86_64-unknown-linux-gnu }
-          - { os: ubuntu-24.04-arm, target: aarch64-unknown-linux-gnu }
+          - { os: ubuntu-24.04, target: x86_64-unknown-linux-musl }
+          - { os: ubuntu-24.04-arm, target: aarch64-unknown-linux-musl }
           - { os: windows-2025, target: x86_64-pc-windows-msvc, ext: .exe }
           - { os: windows-11-arm, target: aarch64-pc-windows-msvc, ext: .exe }
     runs-on: ${{ matrix.os }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
+      # SQLite is compiled from C, so musl targets need a musl C compiler.
+      - if: endsWith(matrix.target, '-musl')
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y musl-tools
+          echo "CC_${TARGET//-/_}=musl-gcc" >> "$GITHUB_ENV"
+        env:
+          TARGET: ${{ matrix.target }}
+      # Link the C runtime statically so Windows needs no Visual C++ redistributable.
+      - if: endsWith(matrix.target, '-msvc')
+        shell: bash
+        run: echo "RUSTFLAGS=-C target-feature=+crt-static" >> "$GITHUB_ENV"
       - shell: bash
         env:
           TARGET: ${{ matrix.target }}
           EXT: ${{ matrix.ext }}
         run: |
-          rustup toolchain install stable --profile minimal --target "$TARGET" --component clippy
-          cargo +stable check --locked --target "$TARGET"
-          cargo +stable clippy --locked --target "$TARGET" -- -D warnings
+          rustup toolchain install stable --profile minimal --target "$TARGET"
           cargo +stable test --locked --target "$TARGET"
           cargo +stable build --locked --release --target "$TARGET"
           mkdir dist
           cp "target/$TARGET/release/showtime$EXT" "dist/showtime-$TARGET$EXT"
           "dist/showtime-$TARGET$EXT" doctor --json
-      - uses: actions/upload-artifact@v4
+      # A static binary has to start on distributions other than the build host.
+      - if: endsWith(matrix.target, '-musl')
+        env:
+          TARGET: ${{ matrix.target }}
+        run: |
+          file "dist/showtime-$TARGET"
+          for image in alpine:3 debian:12 ubuntu:22.04; do
+            docker run --rm -v "$PWD/dist:/dist:ro" "$image" "/dist/showtime-$TARGET" doctor --json
+          done
+      - uses: actions/upload-artifact@v7
         with:
           name: ${{ matrix.target }}
           path: dist/*
-  draft:
-    if: startsWith(github.ref, 'refs/tags/v')
+  package:
     needs: build
-    runs-on: ubuntu-latest
-    permissions:
-      contents: write
+    runs-on: ubuntu-24.04
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/download-artifact@v4
+      - uses: actions/checkout@v7
+      - uses: actions/download-artifact@v8
         with:
+          pattern: '*-*-*'
           merge-multiple: true
           path: dist
-      - env:
-          GH_TOKEN: ${{ github.token }}
-        run: |
+      - run: |
           cp install.sh install.ps1 dist/
           cd dist
           sha256sum showtime-* install.* > SHA256SUMS
-          gh release create "$GITHUB_REF_NAME" --verify-tag --draft --generate-notes ./*
+          cat SHA256SUMS
+          test "$(wc -l < SHA256SUMS)" -eq 8
+      - uses: actions/upload-artifact@v7
+        with:
+          name: release
+          path: dist/*
+  draft:
+    if: startsWith(github.ref, 'refs/tags/v')
+    needs: package
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/download-artifact@v8
+        with:
+          name: release
+          path: dist
+      - env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh release create "$GITHUB_REF_NAME" --verify-tag --draft --generate-notes dist/*
