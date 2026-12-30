@@ -148,14 +148,14 @@ async function group(browser, direct) {
   try {
     await Promise.all(
       sessions.map(async (s) => {
-        const { id, url } = JSON.parse((await s.ready)[0]);
+        const { id, port, url } = JSON.parse((await s.ready)[0]);
         s.id = id;
         s.dir = join(homedir(), ".showtime", String(id));
         assert(existsSync(join(s.dir, "events.sqlite")));
         assert(existsSync(join(s.dir, "worker")));
         const address = new URL(url);
         s.host = address.host;
-        if (direct) address.host = "127.0.0.1:" + id;
+        if (direct) address.host = "127.0.0.1:" + port;
         s.page = await ctx.newPage();
         await s.page.setViewportSize({ width: s.width, height: 880 });
         await s.page.goto(address.href);
