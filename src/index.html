@@ -1,0 +1,669 @@
+<!doctype html>
+<html lang="@LANG@" data-writer="@WRITER@" data-start="@START@">
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width,initial-scale=1" />
+  <title>Showtime · Cinema</title>
+  <style>
+    * {
+      box-sizing: border-box;
+    }
+    :root {
+      color-scheme: dark;
+      --bg: #111110;
+      --surface: #201f1d;
+      --text: #fff4df;
+      --soft: #c1b8aa;
+      --line: #ffffff21;
+      --dots: #ffedca13;
+      --accent: #ffb678;
+      --button: #ffb678;
+      --wash: #ffffff0c;
+      --ink: #ffedcc;
+      --inkFill: #28251f;
+      --blue: #89e0cd;
+      --blueFill: #16302d;
+      --green: #a2e694;
+      --greenFill: #19381f;
+      --red: #ff9a91;
+      --redFill: #472222;
+      --amber: #ffbc79;
+      --amberFill: #392719;
+    }
+    :root.light {
+      color-scheme: light;
+      --bg: #f8f3e7;
+      --surface: #fffdf6;
+      --text: #282217;
+      --soft: #685e50;
+      --line: #3d270e29;
+      --dots: #63401919;
+      --accent: #9c4019;
+      --button: #ffae68;
+      --wash: #5025000b;
+      --ink: #382f22;
+      --inkFill: #fffcf3;
+      --blue: #106054;
+      --blueFill: #def1e6;
+      --green: #205a32;
+      --greenFill: #d6f4d8;
+      --red: #92271d;
+      --redFill: #ffe3de;
+      --amber: #924414;
+      --amberFill: #ffe6be;
+    }
+    body {
+      margin: 0;
+      height: 100dvh;
+      display: flex;
+      flex-direction: column;
+      background:
+        radial-gradient(ellipse at 50% 45%, var(--wash), transparent 72%),
+        var(--bg);
+      color: var(--text);
+      font: 15px system-ui;
+    }
+    header,
+    footer,
+    nav,
+    form,
+    .tools,
+    #topics {
+      display: flex;
+      align-items: center;
+      gap: 6px;
+    }
+    header {
+      padding: 20px 3vw;
+    }
+    h1 {
+      font: italic bold 29px Georgia;
+      letter-spacing: -1.3px;
+      margin: 0 auto 0 0;
+    }
+    h1 span {
+      color: var(--accent);
+      display: inline-block;
+      margin-right: 8px;
+      font: 30px Georgia;
+    }
+    #language {
+      font-size: 12px;
+      letter-spacing: 0.05em;
+      color: var(--soft);
+      padding: 0 6px;
+    }
+    :lang(en) #language span:first-child,
+    :lang(es) #language span:last-child {
+      color: var(--accent);
+      font-weight: 800;
+    }
+    #msg {
+      position: relative;
+      overflow: hidden;
+      background: var(--blueFill);
+      color: var(--blue);
+      font: 600 14px/1.4 system-ui;
+      border-radius: 14px;
+      padding: 7px 15px;
+      margin-right: 8px;
+    }
+    #msg::before {
+      content: "";
+      display: inline-block;
+      width: 8px;
+      height: 8px;
+      border-radius: 50%;
+      background: currentColor;
+      margin-right: 8px;
+    }
+    #msg:is([data-state="thinking"], [data-state="drawing"]) {
+      background: var(--amberFill);
+      color: var(--amber);
+    }
+    #msg:is([data-state="thinking"], [data-state="drawing"])::after {
+      content: "";
+      position: absolute;
+      bottom: 0;
+      left: 0;
+      height: 3px;
+      width: 45%;
+      background: currentColor;
+    }
+    #msg:is(
+      [data-state="offline"],
+      [data-state="error"],
+      [data-state="retry"]
+    ) {
+      color: var(--red);
+      background: var(--redFill);
+    }
+    #msg[data-state="saved"] {
+      color: var(--soft);
+      background: var(--wash);
+    }
+    @media (prefers-reduced-motion: no-preference) {
+      #msg::after {
+        animation: activity 1s infinite alternate ease-in-out;
+      }
+      @keyframes activity {
+        to {
+          transform: translateX(125%);
+        }
+      }
+    }
+    button,
+    textarea,
+    select,
+    summary {
+      font: inherit;
+      color: inherit;
+      background: transparent;
+      border: 0;
+      border-radius: 12px;
+      min-height: 42px;
+      padding: 0 13px;
+      cursor: pointer;
+    }
+    button:not(.label):hover:enabled,
+    select:hover,
+    summary:hover {
+      background: var(--wash);
+    }
+    button:disabled {
+      opacity: 0.4;
+      cursor: default;
+    }
+    :focus-visible {
+      outline: 2px solid var(--accent);
+      outline-offset: 2px;
+    }
+    #theme,
+    #back,
+    #forward {
+      font-size: 22px;
+      min-width: 44px;
+    }
+    #theme {
+      border: 1px solid var(--line);
+      border-radius: 50%;
+    }
+    .tools {
+      position: relative;
+      color: var(--soft);
+      font-size: 14px;
+    }
+    summary {
+      line-height: 42px;
+    }
+    .tools > div {
+      position: absolute;
+      right: 0;
+      top: 48px;
+      z-index: 3;
+      background: var(--surface);
+      border-radius: 16px;
+      border: 1px solid var(--line);
+      padding: 10px;
+      width: min(300px, 85vw);
+      max-height: 55vh;
+      overflow: auto;
+      box-shadow: 0 12px 40px #0003;
+    }
+    select {
+      width: 100%;
+      background: var(--surface);
+    }
+    main {
+      flex: 1;
+      min-height: 140px;
+      position: relative;
+      overflow: hidden;
+      background: radial-gradient(var(--dots) 1px, transparent 1px) center/22px
+        22px;
+    }
+    #paper,
+    svg {
+      position: absolute;
+      inset: 0;
+      width: 100%;
+      height: 100%;
+    }
+    #waiting:not([hidden]) {
+      position: absolute;
+      inset: 0;
+      display: grid;
+      place-content: center;
+      text-align: center;
+      padding: 16px;
+      pointer-events: none;
+      font: clamp(24px, 3vw, 40px) Georgia;
+    }
+    #waiting small {
+      font: 16px system-ui;
+      color: var(--soft);
+      margin-top: 12px;
+    }
+    #waiting::before {
+      content: "✳";
+      font: 48px Georgia;
+      color: var(--accent);
+      margin-bottom: 18px;
+    }
+    .label {
+      min-height: 0;
+      position: absolute;
+      display: grid;
+      place-items: center;
+      padding: 4px;
+      text-align: center;
+      overflow-wrap: anywhere;
+      font-weight: 600;
+      cursor: pointer;
+    }
+    #paper {
+      isolation: isolate;
+      width: auto;
+      height: auto;
+    }
+    #paper {
+      cursor: grab;
+      touch-action: none;
+      user-select: none;
+      overflow: clip;
+    }
+    #paper.dragging,
+    #paper.dragging * {
+      cursor: grabbing;
+    }
+    #world {
+      position: absolute;
+      inset: 0;
+      transform-origin: 0 0;
+    }
+    #zoomBar {
+      position: absolute;
+      right: 10px;
+      bottom: 6px;
+      display: flex;
+      align-items: center;
+      padding: 3px;
+      border: 1px solid var(--line);
+      background: var(--surface);
+      border-radius: 24px;
+      box-shadow: 0 2px 8px #0002;
+      font-size: 13px;
+      cursor: default;
+    }
+    #zoomBar button {
+      min-height: 28px;
+      padding: 0 10px;
+    }
+    #zoomBar #fit {
+      border-left: 1px solid var(--line);
+      border-radius: 0 20px 20px 0;
+    }
+    #percent {
+      min-width: 5ch;
+      text-align: center;
+      font-variant-numeric: tabular-nums;
+    }
+    #paper svg {
+      overflow: visible;
+      pointer-events: none;
+    }
+    .label[data-shape] {
+      padding: 0;
+      line-height: 1.2;
+    }
+    .label[data-shape="emoji"] {
+      line-height: 1;
+    }
+    .label:is([data-shape="badge"], [data-shape="pill"]) {
+      border: 1px solid;
+      border-radius: 100px;
+    }
+    .label:is([data-shape="code"], [data-shape="terminal"]) {
+      font-family: ui-monospace, monospace;
+      white-space: pre-wrap;
+      text-align: left;
+      justify-items: start;
+      padding: 0 3%;
+      line-height: 1.45;
+    }
+    .label[data-shape="tabs"] {
+      display: flex;
+      justify-content: space-around;
+    }
+    .label[data-shape="tabs"] span {
+      flex: 1;
+    }
+    .note,
+    #rail {
+      font: italic 20px/1.4 Georgia;
+      text-align: center;
+      color: var(--soft);
+      padding: 6px;
+    }
+    #rail {
+      max-height: 18vh;
+      overflow: auto;
+    }
+    #prompt {
+      font: clamp(22px, 2vw, 32px)/1.2 Georgia;
+      text-align: center;
+      overflow-wrap: anywhere;
+      max-height: 16vh;
+      overflow: auto;
+      margin: 16px 5%;
+    }
+    #topics {
+      justify-content: center;
+      flex-wrap: wrap;
+    }
+    #topics button,
+    #home,
+    #target {
+      border-radius: 40px;
+      color: var(--accent);
+      background: var(--wash);
+      border: 1px solid var(--line);
+    }
+    footer {
+      position: fixed;
+      z-index: 2;
+      display: grid;
+      grid-template-columns: auto 1fr auto;
+      grid-template-areas: "history question next";
+
+      padding: 6px 22px 6px 8px;
+      background: var(--surface);
+      border: 1px solid var(--line);
+      border-radius: 24px;
+      box-shadow:
+        0 14px 40px #0002,
+        inset 0 1px var(--wash);
+    }
+    nav {
+      grid-area: history;
+    }
+    form {
+      grid-area: question;
+      align-self: stretch;
+      min-height: 0;
+      min-width: 0;
+      padding: 4px;
+      border-radius: 16px;
+      background: var(--wash);
+      border: 1px solid var(--line);
+    }
+    footer button,
+    footer textarea {
+      min-height: 34px;
+    }
+    textarea {
+      resize: none;
+      align-self: stretch;
+      padding: 6px 5px;
+      line-height: 22px;
+      flex: 1;
+      min-width: 0;
+      cursor: text;
+      font-size: 16px;
+    }
+    textarea::placeholder {
+      color: var(--soft);
+    }
+    #target {
+      max-width: 30%;
+      overflow: hidden;
+      white-space: nowrap;
+      text-overflow: ellipsis;
+    }
+    #send {
+      border-radius: 50%;
+      width: 34px;
+      flex: none;
+      font: 26px/1 system-ui;
+      padding: 0;
+      background: var(--wash);
+    }
+    #send:enabled {
+      background: var(--button);
+      color: #261708;
+    }
+    #send:enabled:hover {
+      filter: brightness(1.09);
+    }
+    #move,
+    #size {
+      padding: 0;
+      color: var(--soft);
+      touch-action: none;
+      -webkit-user-select: none;
+      user-select: none;
+    }
+    #move {
+      cursor: grab;
+      width: 30px;
+      flex: none;
+      font-size: 22px;
+      letter-spacing: -3px;
+    }
+    #move:active {
+      cursor: grabbing;
+    }
+    #size {
+      position: absolute;
+      right: 0;
+      bottom: 0;
+      min-height: 26px;
+      width: 26px;
+      cursor: nwse-resize;
+      font-size: 17px;
+    }
+    #size::before {
+      content: "";
+      display: block;
+      margin: auto;
+      width: 12px;
+      height: 12px;
+      background: linear-gradient(
+        135deg,
+        transparent 42%,
+        currentColor 43% 50%,
+        transparent 51% 65%,
+        currentColor 66% 74%,
+        transparent 75%
+      );
+    }
+    footer[data-edge="bottom"] #size {
+      top: 0;
+      bottom: auto;
+      cursor: nesw-resize;
+      transform: scaleY(-1);
+    }
+    footer[data-edge="right"] #size {
+      left: 0;
+      right: auto;
+      cursor: nesw-resize;
+      transform: scaleX(-1);
+    }
+    footer[data-edge="right"] {
+      padding-left: 22px;
+      padding-right: 8px;
+    }
+    footer.compact {
+      grid-template-areas: "question question" "history next";
+      grid-template-columns: 1fr auto;
+      grid-template-rows: 1fr 36px;
+      gap: 4px;
+    }
+    .compact nav {
+      gap: 0;
+    }
+    .compact #home,
+    .compact #next {
+      font-size: 13px;
+      padding: 0 7px;
+      min-height: 34px;
+    }
+    .compact #back,
+    .compact #forward {
+      min-width: 32px;
+      padding: 0 5px;
+    }
+    .compact form {
+      gap: 2px;
+    }
+    .compact #target {
+      max-width: 20%;
+    }
+    #position {
+      border: 1px solid var(--line);
+    }
+    #next {
+      grid-area: next;
+      min-height: 40px;
+      padding: 0 24px;
+      font-weight: 650;
+      border-radius: 16px;
+      background: var(--wash);
+    }
+    #next:enabled {
+      background: var(--button);
+      color: #261708;
+      box-shadow: 0 3px 16px #ff913520;
+    }
+    #next:enabled:hover {
+      filter: brightness(1.08);
+    }
+    [hidden],
+    #target:empty,
+    #topics:empty,
+    #prompt:empty,
+    #rail:empty {
+      display: none;
+    }
+    @media (prefers-reduced-motion: no-preference) {
+      button:not(.label) {
+        transition:
+          background 0.2s,
+          transform 0.2s,
+          opacity 0.2s;
+      }
+      button:active:enabled {
+        transform: scale(0.96);
+      }
+      #waiting::before {
+        animation: pulse 1.7s ease-in-out infinite alternate;
+      }
+      @keyframes pulse {
+        to {
+          opacity: 0.45;
+          transform: scale(0.88) rotate(24deg);
+        }
+      }
+    }
+    @media (max-width: 840px) {
+      header {
+        padding: 10px;
+        flex-wrap: wrap;
+      }
+      h1 {
+        font-size: 23px;
+      }
+      #msg {
+        order: 5;
+        margin: 0;
+        width: 100%;
+        text-align: center;
+      }
+      .tools {
+        position: static;
+      }
+      .tools > div {
+        top: 60px;
+        right: 10px;
+      }
+      #prompt {
+        margin: 8px 4%;
+      }
+      button,
+      summary {
+        padding: 0 8px;
+      }
+    }
+    @media (max-width: 430px) {
+      header {
+        gap: 3px;
+        padding: 7px;
+      }
+      h1 {
+        font-size: 20px;
+      }
+      h1 span {
+        font-size: 22px;
+        margin-right: 3px;
+      }
+      #theme {
+        min-width: 34px;
+        min-height: 34px;
+      }
+      header button,
+      summary {
+        padding: 0 5px;
+      }
+    }
+  </style>
+  <header>
+    <h1><span aria-hidden="true">✳</span>Showtime</h1>
+    <div role="status" id="msg"></div>
+    <button id="retry" hidden></button>
+    <button id="language"><span>EN</span> / <span>ES</span></button>
+    <button id="theme"></button>
+    <button id="pause"></button>
+    <details class="tools">
+      <summary id="more"></summary>
+      <div>
+        <select id="position"></select
+        ><button id="resetDock"></button
+        ><select id="branches"></select>
+        <button id="closeLesson"></button>
+        <details>
+          <summary id="transcript"></summary>
+          <div id="outline"></div>
+        </details>
+      </div>
+    </details>
+  </header>
+  <main>
+    <div id="paper">
+      <div id="world"></div>
+      <div id="zoomBar">
+        <button id="less">−</button><span id="percent">100%</span
+        ><button id="plus">+</button><button id="fit"></button>
+      </div>
+    </div>
+    <div id="waiting" role="status">
+      <span id="welcome"></span><small id="preparing"></small>
+    </div>
+  </main>
+  <aside id="rail" aria-live="polite"></aside>
+  <div id="prompt" aria-live="polite"></div>
+  <div id="topics"></div>
+  <footer id="dock">
+    <nav>
+      <button id="back">←</button><button id="forward">→</button
+      ><button id="home" hidden></button>
+    </nav>
+    <form id="ask">
+      <button type="button" id="move">⠿</button
+      ><button type="button" id="target"></button
+      ><textarea id="question" rows="1" maxlength="2000" required></textarea
+      ><button id="send" disabled>↑</button>
+    </form>
+    <button id="next" disabled></button>
+    <button id="size"></button>
+  </footer>
+  <script src="/app.js"></script>
+</html>
