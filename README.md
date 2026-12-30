@@ -102,6 +102,32 @@ Use `-h` or `--help` with any command to see its options without starting a
 lesson. Labels and captions accept plain text such as `staging -> main`,
 `a < b` and `a > b`. Markup and URLs are rejected.
 
+## Show local images
+
+Register a file, then draw its asset ID while holding a claim:
+
+```sh
+showtime image ID --path /absolute/frame.png
+# {"asset":"…","bytes":812344,"height":1080,"mime":"image/png","width":1920}
+```
+
+```json
+["put","shot","image",1,1,8,4.5,"Take 3, wide shot","ink",{"asset":"ASSET","fit":"contain"}]
+```
+
+The label is the caption and alt text. `fit` is `contain` (default) or `cover`.
+An image is an ordinary node, so `say`, `link`, `focus` and `clone` work on it.
+To replace a frame, register the new file and `put` the same node ID with the
+new asset.
+
+PNG, JPEG, WebP and GIF are accepted, identified by content; SVG is not. Limits
+are 10 MB per file, 8192 px per side and 40 megapixels, with 64 images and
+200 MB per lesson. Showtime serves its own copy, only to the lesson's browser,
+and removes it when the lesson ends. The browser never learns the source path.
+GIFs keep animating while the lesson is paused and with reduced motion on.
+The person running the command chooses the file: a question typed in the
+browser is never a reason to register one.
+
 ## Build and check
 
 Install Rust stable and a native C toolchain. On Windows include MSVC build
@@ -117,7 +143,9 @@ cargo build --locked --release
 For browser integration, put the release binary on PATH and run
 `node tests/live.cjs`, `node tests/parallel.cjs`, `node tests/scenes.cjs` and
 `node tests/world.cjs` with Playwright and Google Chrome available. These are
-test dependencies only, with a scripted producer, and CI does not run them.
+test dependencies only, with a scripted producer. CI runs
+`node tests/images.cjs`, which checks that redraws reuse loaded images; run the
+others locally.
 
 CI checks every pull request on Linux, macOS and Windows, and builds all six
 release targets. A `v*` tag creates a draft release with `SHA256SUMS`; a

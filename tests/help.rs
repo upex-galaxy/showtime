@@ -9,7 +9,7 @@ fn help_exits_without_starting_a_lesson() {
     let home = std::env::temp_dir().join(format!("showtime-help-{}", std::process::id()));
     fs::create_dir(&home).unwrap();
     for cmd in [
-        "start", "list", "take", "emit", "status", "resume", "stop", "doctor",
+        "start", "list", "take", "emit", "image", "status", "resume", "stop", "doctor",
     ] {
         for flag in ["--help", "-h"] {
             let mut child = Command::new(env!("CARGO_BIN_EXE_showtime"))

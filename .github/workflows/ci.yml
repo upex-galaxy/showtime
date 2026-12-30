@@ -20,3 +20,12 @@ jobs:
       - run: cargo +stable fmt --check
       - run: cargo +stable clippy --locked --all-targets -- -D warnings
       - run: cargo +stable test --locked
+  browser:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v7
+      - run: rustup toolchain install stable --profile minimal
+      - run: cargo +stable build --locked
+      # The runner already has Google Chrome, which the script drives.
+      - run: npm install --no-save --no-package-lock playwright@1
+      - run: PATH="$PWD/target/debug:$PATH" node tests/images.cjs

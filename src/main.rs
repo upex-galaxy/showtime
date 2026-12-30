@@ -1,5 +1,7 @@
+mod assets;
 mod lesson;
 mod session;
+use assets::Assets;
 use lesson::Lesson;
 use serde_json::{Value as V, json};
 use std::{
@@ -26,22 +28,24 @@ fn alias(args: &[&str]) -> bool {
         .output()
         .is_ok_and(|o| o.status.success())
 }
-fn http(port: u16, host: &str, path: &str, key: &str, body: &str) -> io::Result<String> {
+fn http(port: u16, host: &str, path: &str, key: &str, body: &[u8]) -> io::Result<String> {
     let mut s =
         TcpStream::connect_timeout(&([127, 0, 0, 1], port).into(), Duration::from_millis(300))?;
-    s.set_read_timeout(Some(Duration::from_secs(3)))?;
+    s.set_read_timeout(Some(Duration::from_secs(10)))?;
     let method = if key.is_empty() { "GET" } else { "POST" };
     write!(
         s,
-        "{method} {path} HTTP/1.1\r\nHost: {host}\r\nX-Worker: {key}\r\nConnection: close\r\nContent-Length: {}\r\n\r\n{body}",
+        "{method} {path} HTTP/1.1\r\nHost: {host}\r\nX-Worker: {key}\r\nConnection: close\r\nContent-Length: {}\r\n\r\n",
         body.len()
     )?;
+    s.write_all(body)?;
     let mut buf = String::new();
     s.read_to_string(&mut buf)?;
     Ok(buf)
 }
 fn proxy() -> bool {
-    http(1355, "showtime-check.localhost:1355", "/", "", "").is_ok_and(|r| r.starts_with("HTTP/1."))
+    http(1355, "showtime-check.localhost:1355", "/", "", b"")
+        .is_ok_and(|r| r.starts_with("HTTP/1."))
 }
 fn home() -> std::path::PathBuf {
     env::home_dir().unwrap().join(".showtime")
@@ -89,6 +93,39 @@ fn allowed(host: &str, named: &str, direct: &str, origin: &str, post: bool) -> b
     (host == named || host == direct)
         && (!origin.is_empty() || !post)
         && (origin.is_empty() || origin == format!("http://{host}"))
+}
+const CSP: &str = "default-src 'none'; script-src 'self'; connect-src 'self'; img-src 'self'; style-src 'unsafe-inline'; frame-ancestors 'none'; base-uri 'none'; form-action 'none'";
+fn headers<R: Read>(response: &mut Response<R>, mime: &str, cache: &str) {
+    for (k, v) in [
+        ("Content-Type", mime),
+        ("Referrer-Policy", "no-referrer"),
+        ("Cache-Control", cache),
+        ("X-Content-Type-Options", "nosniff"),
+        ("Content-Security-Policy", CSP),
+    ] {
+        response.add_header(Header::from_bytes(k, v).unwrap());
+    }
+}
+/// Read a local image for registration. Only regular files are opened, so a
+/// directory, device or FIFO cannot stall the command.
+fn read_image(path: &str) -> Result<Vec<u8>, String> {
+    let path = fs::canonicalize(path).map_err(|e| format!("cannot read {path}: {e}"))?;
+    let regular = |m: io::Result<fs::Metadata>| m.is_ok_and(|m| m.is_file());
+    if !regular(fs::metadata(&path)) {
+        return Err("not a regular file".into());
+    }
+    let file = fs::File::open(&path).map_err(|e| e.to_string())?;
+    if !regular(file.metadata()) {
+        return Err("not a regular file".into());
+    }
+    let mut data = vec![];
+    file.take(assets::MAX_BYTES as u64 + 1)
+        .read_to_end(&mut data)
+        .map_err(|e| e.to_string())?;
+    if data.len() > assets::MAX_BYTES {
+        return Err("image exceeds 10 MB".into());
+    }
+    Ok(data)
 }
 /// The goal, shortened and escaped for the browser tab.
 fn page_title(goal: &str) -> String {
@@ -191,6 +228,7 @@ fn serve(goal: String, lang: &str, idle: Duration) {
     let title = page_title(&goal);
     let mut auth = Access::new();
     let mut l = Lesson::new(goal.clone());
+    let mut assets = Assets::new(&guard.dir);
     let start = Instant::now();
     let mut last = start;
     let url = format!("http://{host}/?k={}", auth.launch.as_ref().unwrap());
@@ -221,6 +259,20 @@ fn serve(goal: String, lang: &str, idle: Duration) {
             && header("X-Worker") == key;
         let connected = header("Cookie").split("; ").any(|s| s == cookie);
         let writer = connected && header("X-Writer") == auth.writer;
+        if ok
+            && get
+            && connected
+            && let Some(asset) = path.strip_prefix("/v1/assets/")
+            && let Some((file, mime)) = assets.open(asset)
+        {
+            // Sent from its own thread so a large image never delays events.
+            std::thread::spawn(move || {
+                let mut response = Response::from_file(file).with_chunked_threshold(usize::MAX);
+                headers(&mut response, mime, "private, max-age=7200, immutable");
+                let _ = req.respond(response);
+            });
+            continue;
+        }
         let mut body = String::new();
         let mut status = 200;
         let mut mime = "application/json";
@@ -257,6 +309,27 @@ fn serve(goal: String, lang: &str, idle: Duration) {
         } else if get && path == "/app.js" {
             mime = "text/javascript";
             include_str!("app.js").into()
+        } else if get && path.starts_with("/v1/assets/") {
+            status = if connected { 404 } else { 403 };
+            String::new()
+        } else if worker && path == "/image" {
+            let mut data = vec![];
+            let added = req
+                .as_reader()
+                .take(assets::MAX_BYTES as u64 + 1)
+                .read_to_end(&mut data)
+                .map_err(|_| "incomplete upload".to_owned())
+                .and_then(|_| assets.add(&data, random()));
+            match added {
+                Ok(v) => {
+                    l.assets.insert(v["asset"].as_str().unwrap().to_owned());
+                    v.to_string()
+                }
+                Err(e) => {
+                    status = 409;
+                    json!({"error":e}).to_string()
+                }
+            }
         } else if get
             && connected
             && (path.starts_with("/v1/events?after=") || path == "/v1/events")
@@ -345,18 +418,7 @@ fn serve(goal: String, lang: &str, idle: Duration) {
             saved = l.events.len();
         }
         let mut response = Response::from_string(output).with_status_code(status);
-        for (k, v) in [
-            ("Content-Type", mime),
-            ("Referrer-Policy", "no-referrer"),
-            ("Cache-Control", "no-store"),
-            ("X-Content-Type-Options", "nosniff"),
-            (
-                "Content-Security-Policy",
-                "default-src 'none'; script-src 'self'; connect-src 'self'; style-src 'unsafe-inline'; frame-ancestors 'none'; base-uri 'none'; form-action 'none'",
-            ),
-        ] {
-            response.add_header(Header::from_bytes(k, v).unwrap());
-        }
+        headers(&mut response, mime, "no-store");
         if status == 303 {
             response.add_header(Header::from_bytes("Location", "/").unwrap());
         }
@@ -410,6 +472,9 @@ Start a local lesson and print its ID and private link. Keep this process runnin
         "emit" => {
             "Usage: showtime emit ID\nRead newline-delimited JSON patches from standard input."
         }
+        "image" => {
+            "Usage: showtime image ID --path FILE\nRegister a local PNG, JPEG, WebP or GIF (10 MB, 8192 px per side) and print its asset ID."
+        }
         "status" => {
             "Usage: showtime status ID\nPrint the lesson status and outstanding work as JSON."
         }
@@ -422,7 +487,7 @@ Start a local lesson and print its ID and private link. Keep this process runnin
             "Usage: showtime doctor [--json]\nPrint version, platform and proxy information. JSON is the default."
         }
         _ => {
-            "Usage: showtime <start|list|take|emit|status|resume|stop|doctor> [options]\nRun showtime COMMAND --help for details."
+            "Usage: showtime <start|list|take|emit|image|status|resume|stop|doctor> [options]\nRun showtime COMMAND --help for details."
         }
     }
 }
@@ -485,7 +550,7 @@ fn main() -> Result<(), String> {
     match cmd {
         "doctor" => println!(
             "{}",
-            json!({"version":env!("CARGO_PKG_VERSION"),"protocol":1,"os":env::consts::OS,"arch":env::consts::ARCH,"proxy":proxy(),"bridge":"cooperative"})
+            json!({"version":env!("CARGO_PKG_VERSION"),"protocol":1,"os":env::consts::OS,"arch":env::consts::ARCH,"proxy":proxy(),"bridge":"cooperative","features":["images"]})
         ),
         "start" => {
             let (goal, lang, idle) = start_options(&args[2..])?;
@@ -496,7 +561,7 @@ fn main() -> Result<(), String> {
             Some("--json") if args.len() == 3 => list(true),
             _ => return Err(usage("list").into()),
         },
-        "take" | "emit" | "status" | "resume" | "stop" => {
+        "take" | "emit" | "image" | "status" | "resume" | "stop" => {
             let id = args
                 .get(2)
                 .filter(|s| session::valid_id(s))
@@ -508,8 +573,16 @@ fn main() -> Result<(), String> {
                 .ok_or("session closed")?;
             let dir = home().join(id);
             let key = fs::read_to_string(dir.join("worker")).map_err(|_| "session closed")?;
+            let image = if cmd == "image" {
+                match &args[3..] {
+                    [flag, path] if flag == "--path" => Some(read_image(path)?),
+                    _ => return Err(usage("image").into()),
+                }
+            } else {
+                None
+            };
             let start = Instant::now();
-            let send = |body: &str| loop {
+            let send = |body: &[u8]| loop {
                 let r = http(
                     port,
                     &format!("127.0.0.1:{port}"),
@@ -529,9 +602,9 @@ fn main() -> Result<(), String> {
                 std::thread::sleep(Duration::from_millis(60))
             };
             if cmd == "emit" {
-                lines(io::stdin().lock(), send)?
+                lines(io::stdin().lock(), |line| send(line.as_bytes()))?
             } else {
-                send("{}")?
+                send(image.as_deref().unwrap_or(b"{}"))?
             }
             if cmd == "stop" {
                 // Return once the server has removed its data.
@@ -543,7 +616,7 @@ fn main() -> Result<(), String> {
         }
         _ => {
             return Err(
-                "showtime doctor --json | start GOAL | list | take|emit|status|resume|stop ID"
+                "showtime doctor --json | start GOAL | list | take|emit|image|status|resume|stop ID"
                     .into(),
             );
         }
