@@ -147,6 +147,7 @@ fn serve(goal: String, lang: &str, idle: Duration) {
     session::sweep(&home(), unroute);
     let id = session::new_id();
     let dir = home().join(&id);
+    #[cfg_attr(not(unix), allow(unused_mut))]
     let mut builder = fs::DirBuilder::new();
     #[cfg(unix)]
     {
