@@ -236,6 +236,8 @@ function route(a, b, boxes) {
     ]
   );
 }
+// One element per node and image, moved between redraws so that nothing reloads.
+const pictures = new Map();
 function render(cursor, ops = []) {
   const prev = paper.camera;
   const scene = scenes.get(cursor),
@@ -317,7 +319,36 @@ function render(cursor, ops = []) {
       );
     }
   }
-  function label(id, text, b, note = false) {
+  function picture(id, text, b, opt) {
+    const key = id + " " + opt.asset,
+      known = pictures.get(key),
+      name = text || t("Imagen", "Image");
+    const el = label(id, name, b, false, !known);
+    el.dataset.shape = "image";
+    el.dataset.fit = opt.fit === "cover" ? "cover" : "contain";
+    el.style.fontSize = Math.max(9, Math.min(18, b.h * 0.1)) + "px";
+    let view = known;
+    if (!view) {
+      view = make("img");
+      view.decoding = "sync";
+      view.draggable = false;
+      view.onerror = () => {
+        const notice = make("span");
+        notice.className = "missing";
+        notice.textContent = t("Imagen no disponible", "Image unavailable");
+        notice.setAttribute("role", "img");
+        notice.setAttribute("aria-label", view.alt);
+        view.replaceWith(notice);
+        pictures.set(key, notice);
+      };
+      view.src = "/v1/assets/" + encodeURIComponent(opt.asset);
+      pictures.set(key, view);
+    }
+    if (view.tagName === "IMG") view.alt = name;
+    el.replaceChildren(view);
+    if (text) el.append(make("span", text));
+  }
+  function label(id, text, b, note = false, fade = true) {
     let el = make("button", text);
     el.className = note ? "label note" : "label";
     el.dataset.id = id;
@@ -334,7 +365,7 @@ function render(cursor, ops = []) {
     if (!note) el.style.height = b.h + "px";
     else el.setAttribute("role", "status");
     world.append(el);
-    if (changed.has(id) && !reduce.matches)
+    if (fade && changed.has(id) && !reduce.matches)
       el.animate([{ opacity: 0 }, { opacity: 1 }], 250);
     return el;
   }
@@ -512,6 +543,7 @@ function render(cursor, ops = []) {
         );
         break;
       }
+      case "image":
       case "text":
       case "emoji":
       case "badge":
@@ -531,6 +563,11 @@ function render(cursor, ops = []) {
             layer.lastChild.setAttribute("opacity", ".38");
           }
         }
+    }
+    if (shape === "image") {
+      picture(id, text, b, opt);
+      world.lastChild.style.color = ink;
+      continue;
     }
     if (!text && !["badge", "pill"].includes(shape)) continue;
     const el = label(id, text, area);

@@ -1,5 +1,8 @@
 use serde_json::{Value as V, json};
-use std::{collections::HashMap, time::Instant};
+use std::{
+    collections::{HashMap, HashSet},
+    time::Instant,
+};
 type Result<T> = std::result::Result<T, String>;
 macro_rules! check {
     ($x:expr,$e:expr) => {
@@ -101,7 +104,7 @@ fn copies(scene: &V, o: &V) -> Result<Vec<V>> {
     }
     Ok(result)
 }
-fn validate_put(o: &V, n: usize) -> Result<()> {
+fn validate_put(o: &V, n: usize, assets: &HashSet<String>) -> Result<()> {
     let shape = o[2].as_str().ok_or("shape")?;
     check!(
         (9..=10).contains(&n)
@@ -125,10 +128,16 @@ fn validate_put(o: &V, n: usize) -> Result<()> {
     let opt = &o[9];
     if n == 10 {
         check!(
-            fields(opt, "z pose points")
-                && opt
-                    .get("z")
-                    .is_none_or(|z| z.as_u64().is_some_and(|x| x <= 255)),
+            fields(
+                opt,
+                if shape == "image" {
+                    "z asset fit"
+                } else {
+                    "z pose points"
+                }
+            ) && opt
+                .get("z")
+                .is_none_or(|z| z.as_u64().is_some_and(|x| x <= 255)),
             "layer"
         );
         check!(
@@ -139,6 +148,17 @@ fn validate_put(o: &V, n: usize) -> Result<()> {
         );
     }
     match shape {
+        "image" => {
+            check!(
+                opt["asset"].as_str().is_some_and(|a| assets.contains(a)),
+                "unregistered asset"
+            );
+            check!(
+                opt.get("fit")
+                    .is_none_or(|f| matches!(f.as_str(), Some("contain" | "cover"))),
+                "fit"
+            );
+        }
         "line" | "poly" | "path" | "arc" => {
             let points = opt["points"].as_array().ok_or("points")?;
             let range = match shape {
@@ -167,9 +187,9 @@ fn validate_put(o: &V, n: usize) -> Result<()> {
 }
 #[cfg(test)]
 pub fn apply(scene: &mut V, ops: &V) -> Result<bool> {
-    resolve(scene, ops, &mut vec![])
+    resolve(scene, ops, &mut vec![], &HashSet::new())
 }
-fn resolve(scene: &mut V, ops: &V, out: &mut Vec<V>) -> Result<bool> {
+fn resolve(scene: &mut V, ops: &V, out: &mut Vec<V>, assets: &HashSet<String>) -> Result<bool> {
     let a = ops.as_array().ok_or("ops")?;
     check!((1..=32).contains(&a.len()), "ops count");
     for (i, raw) in a.iter().enumerate() {
@@ -213,7 +233,7 @@ fn resolve(scene: &mut V, ops: &V, out: &mut Vec<V>) -> Result<bool> {
                     );
                     continue;
                 }
-                "put" => validate_put(o, n)?,
+                "put" => validate_put(o, n, assets)?,
                 "link" => check!(
                     n == 5
                         && node(&o[2])
@@ -263,6 +283,8 @@ pub struct Lesson {
     pub job: V,
     pub claim: Option<Instant>,
     pub closed: bool,
+    /// Image IDs registered in this session.
+    pub assets: HashSet<String>,
     goal: String,
     pub epoch: usize,
     cursor: usize,
@@ -278,6 +300,7 @@ impl Lesson {
             job: V::Null,
             claim: None,
             closed: false,
+            assets: HashSet::new(),
             goal,
             epoch: 0,
             cursor: 0,
@@ -388,7 +411,7 @@ impl Lesson {
         );
         let mut scene = self.scenes[&self.cursor].clone();
         let mut resolved = vec![];
-        let done = match resolve(&mut scene, &p["ops"], &mut resolved) {
+        let done = match resolve(&mut scene, &p["ops"], &mut resolved, &self.assets) {
             Ok(x) => x,
             Err(e) => {
                 self.errors += 1;
