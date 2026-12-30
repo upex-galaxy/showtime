@@ -1,4 +1,5 @@
 mod lesson;
+mod session;
 use lesson::Lesson;
 use serde_json::{Value as V, json};
 use std::{
@@ -11,6 +12,10 @@ use std::{
 };
 use tiny_http::{Header, Response, Server};
 static STOP: AtomicBool = AtomicBool::new(false);
+/// How long after its last poll the viewer still counts as present. A hidden tab
+/// has its timers throttled, in Chrome to as little as one wake-up per minute, so
+/// this must stay above 60 seconds or a backgrounded lesson stops accepting work.
+const VIEWER_GRACE: Duration = Duration::from_secs(90);
 fn random() -> String {
     format!("{:032x}", rand::random::<u128>())
 }
@@ -41,15 +46,21 @@ fn proxy() -> bool {
 fn home() -> std::path::PathBuf {
     env::home_dir().unwrap().join(".showtime")
 }
+fn unroute(route: &str) {
+    alias(&["alias", "--remove", route]);
+}
 struct Guard {
     route: String,
     dir: std::path::PathBuf,
+    lock: Option<fs::File>,
 }
 impl Drop for Guard {
     fn drop(&mut self) {
         if !self.route.is_empty() {
-            alias(&["alias", "--remove", &self.route]);
+            unroute(&self.route);
         }
+        // Windows cannot remove a directory while its lock file is open.
+        drop(self.lock.take());
         let _ = fs::remove_dir_all(&self.dir);
     }
 }
@@ -79,13 +90,63 @@ fn allowed(host: &str, named: &str, direct: &str, origin: &str, post: bool) -> b
         && (!origin.is_empty() || !post)
         && (origin.is_empty() || origin == format!("http://{host}"))
 }
+/// The goal, shortened and escaped for the browser tab.
+fn page_title(goal: &str) -> String {
+    let short: String = goal.chars().take(80).collect();
+    if short.trim().is_empty() {
+        return "Showtime · Cinema".into();
+    }
+    let safe = short
+        .replace('&', "&amp;")
+        .replace('<', "&lt;")
+        .replace('>', "&gt;");
+    format!("{safe} · Showtime")
+}
+/// Goals are free text, so keep control sequences out of the terminal.
+fn printable(text: &V) -> String {
+    text.as_str()
+        .unwrap_or("")
+        .chars()
+        .map(|c| if c.is_control() { ' ' } else { c })
+        .collect()
+}
+fn list(as_json: bool) {
+    let mut sessions = vec![];
+    if home().exists() {
+        let _registry = session::registry(&home()).unwrap();
+        session::sweep(&home(), unroute);
+        sessions = session::list(&home());
+    }
+    for s in &mut sessions {
+        s.as_object_mut().unwrap().remove("route");
+    }
+    if as_json {
+        println!("{}", V::Array(sessions));
+    } else if sessions.is_empty() {
+        println!("No active sessions.");
+    } else {
+        println!("{:<16}  {:>7}  {:>5}  GOAL  URL", "ID", "PID", "PORT");
+        for s in sessions {
+            println!(
+                "{:<16}  {:>7}  {:>5}  {}  {}",
+                printable(&s["id"]),
+                s["pid"],
+                s["port"],
+                printable(&s["goal"]),
+                printable(&s["url"])
+            );
+        }
+    }
+}
 fn serve(goal: String, lang: &str, idle: Duration) {
     let server = Server::http("127.0.0.1:0").unwrap();
     let port = server.server_addr().to_ip().unwrap().port();
     let direct = format!("127.0.0.1:{port}");
-    // The bound listener owns this port until after Guard removes its state.
-    let dir = home().join(port.to_string());
-    fs::create_dir_all(home()).unwrap();
+    ctrlc::set_handler(|| STOP.store(true, Ordering::Relaxed)).unwrap();
+    let registry = session::registry(&home()).unwrap();
+    session::sweep(&home(), unroute);
+    let id = session::new_id();
+    let dir = home().join(&id);
     #[cfg_attr(not(unix), allow(unused_mut))]
     let mut builder = fs::DirBuilder::new();
     #[cfg(unix)]
@@ -97,29 +158,44 @@ fn serve(goal: String, lang: &str, idle: Duration) {
     let mut guard = Guard {
         route: String::new(),
         dir,
+        lock: None,
     };
-    ctrlc::set_handler(|| STOP.store(true, Ordering::Relaxed)).unwrap();
+    let lock = session::lock_file(&guard.dir.join("lock")).unwrap();
+    lock.lock().unwrap();
+    guard.lock = Some(lock);
     let key = random();
     fs::write(guard.dir.join("worker"), &key).unwrap();
     let db = rusqlite::Connection::open(guard.dir.join("events.sqlite")).unwrap();
     db.execute_batch("PRAGMA synchronous=FULL; CREATE TABLE log(event TEXT)")
         .unwrap();
-    let session = random();
-    let name = format!("showtime-{session}");
-    let host = if proxy() && alias(&["alias", &name, &port.to_string()]) {
-        guard.route = name.clone();
-        format!("{name}.localhost:1355")
-    } else {
-        eprintln!("Portless unavailable, using loopback.");
-        direct.clone()
+    let cookie_id = random();
+    let name = format!("showtime-{cookie_id}");
+    let record = |dir: &std::path::Path, host: &str, route: &str| {
+        let row = json!({"id":id,"pid":std::process::id(),"port":port,"goal":goal,"url":format!("http://{host}/"),"route":route});
+        fs::write(dir.join("session.json"), row.to_string()).unwrap();
     };
+    let mut host = direct.clone();
+    if proxy() {
+        // Recorded before registering, so a kill in between still gets cleaned up.
+        record(&guard.dir, &host, &name);
+        if alias(&["alias", &name, &port.to_string()]) {
+            guard.route = name.clone();
+            host = format!("{name}.localhost:1355");
+        }
+    }
+    if guard.route.is_empty() {
+        eprintln!("Portless unavailable, using loopback.");
+    }
+    record(&guard.dir, &host, &guard.route);
+    drop(registry);
+    let title = page_title(&goal);
     let mut auth = Access::new();
-    let mut l = Lesson::new(goal);
+    let mut l = Lesson::new(goal.clone());
     let start = Instant::now();
     let mut last = start;
     let url = format!("http://{host}/?k={}", auth.launch.as_ref().unwrap());
-    println!("{}", json!({"id":port,"url":url}));
-    let cookie = format!("showtime_s_{session}={}", auth.cookie);
+    println!("{}", json!({"id":id,"port":port,"url":url}));
+    let cookie = format!("showtime_s_{cookie_id}={}", auth.cookie);
     let mut saved = 0;
     while !STOP.load(Ordering::Relaxed)
         && !l.closed
@@ -163,6 +239,8 @@ fn serve(goal: String, lang: &str, idle: Duration) {
                 .replace("@WRITER@", &auth.writer)
                 .replace("@START@", if l.epoch == 0 { "yes" } else { "no" })
                 .replace("@LANG@", lang)
+                // Last, so that text in the goal is never treated as a placeholder.
+                .replace("@TITLE@", &title)
         } else if get && path == "/" && header("Sec-Fetch-Site") == "cross-site" {
             // Strict cookies are withheld throughout a cross-site redirect chain.
             mime = "text/html; charset=utf-8";
@@ -212,12 +290,14 @@ fn serve(goal: String, lang: &str, idle: Duration) {
                     status = 202;
                     l.action(a)
                 }
-                "/take" if worker => Ok(if last.elapsed().as_secs() < 5 && auth.launch.is_none() {
-                    l.take()
-                } else {
-                    V::Null
-                }),
-                "/emit" if worker && last.elapsed().as_secs() < 5 => l.emit(a),
+                "/take" if worker => {
+                    Ok(if last.elapsed() < VIEWER_GRACE && auth.launch.is_none() {
+                        l.take()
+                    } else {
+                        V::Null
+                    })
+                }
+                "/emit" if worker && last.elapsed() < VIEWER_GRACE => l.emit(a),
                 "/resume" if worker => {
                     let mut a = l.job["action"].clone();
                     if a.is_null() {
@@ -335,11 +415,14 @@ Start a local lesson and print its ID and private link. Keep this process runnin
         }
         "resume" => "Usage: showtime resume ID\nReissue the pending request for the lesson.",
         "stop" => "Usage: showtime stop ID\nClose the lesson and remove its local session data.",
+        "list" => {
+            "Usage: showtime list [--json]\nList running lessons and remove data left by dead ones.\n  --json         Print a JSON array."
+        }
         "doctor" => {
             "Usage: showtime doctor [--json]\nPrint version, platform and proxy information. JSON is the default."
         }
         _ => {
-            "Usage: showtime <start|take|emit|status|resume|stop|doctor> [options]\nRun showtime COMMAND --help for details."
+            "Usage: showtime <start|list|take|emit|status|resume|stop|doctor> [options]\nRun showtime COMMAND --help for details."
         }
     }
 }
@@ -408,18 +491,28 @@ fn main() -> Result<(), String> {
             let (goal, lang, idle) = start_options(&args[2..])?;
             serve(goal, lang, idle)
         }
+        "list" => match args.get(2).map(String::as_str) {
+            None => list(false),
+            Some("--json") if args.len() == 3 => list(true),
+            _ => return Err(usage("list").into()),
+        },
         "take" | "emit" | "status" | "resume" | "stop" => {
             let id = args
                 .get(2)
-                .and_then(|s| s.parse::<u16>().ok())
+                .filter(|s| session::valid_id(s))
                 .ok_or("session ID required")?;
-            let key = fs::read_to_string(home().join(id.to_string()).join("worker"))
-                .map_err(|_| "session closed")?;
+            let record = session::open(&home(), id).ok_or("session closed")?;
+            let port = record["port"]
+                .as_u64()
+                .and_then(|p| u16::try_from(p).ok())
+                .ok_or("session closed")?;
+            let dir = home().join(id);
+            let key = fs::read_to_string(dir.join("worker")).map_err(|_| "session closed")?;
             let start = Instant::now();
             let send = |body: &str| loop {
                 let r = http(
-                    id,
-                    &format!("127.0.0.1:{id}"),
+                    port,
+                    &format!("127.0.0.1:{port}"),
                     &format!("/{cmd}"),
                     &key,
                     body,
@@ -440,10 +533,18 @@ fn main() -> Result<(), String> {
             } else {
                 send("{}")?
             }
+            if cmd == "stop" {
+                // Return once the server has removed its data.
+                let start = Instant::now();
+                while dir.exists() && start.elapsed().as_secs() < 5 {
+                    std::thread::sleep(Duration::from_millis(20))
+                }
+            }
         }
         _ => {
             return Err(
-                "showtime doctor --json | start GOAL | take|emit|status|resume|stop ID".into(),
+                "showtime doctor --json | start GOAL | list | take|emit|status|resume|stop ID"
+                    .into(),
             );
         }
     }
