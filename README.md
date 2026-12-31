@@ -102,6 +102,19 @@ Use `-h` or `--help` with any command to see its options without starting a
 lesson. Labels and captions accept plain text such as `staging -> main`,
 `a < b` and `a > b`. Markup and URLs are rejected.
 
+## Copy from the canvas
+
+`code` and `terminal` nodes get a button at their top-right that copies the
+label. Add `copy` to the options of any shape except `image` to show the button
+there, or to copy something other than the label:
+
+```json
+["put","run","terminal",0,0,8,3,"$ cargo test","ink",{"copy":"cargo test --locked"}]
+```
+
+`copy` is 1–200 characters of plain text, so markup and URLs are rejected.
+`showtime doctor --json` lists `copy` in `features` when it is supported.
+
 ## Show local images
 
 Register a file, then draw its asset ID while holding a claim:
@@ -144,8 +157,8 @@ For browser integration, put the release binary on PATH and run
 `node tests/live.cjs`, `node tests/parallel.cjs`, `node tests/scenes.cjs` and
 `node tests/world.cjs` with Playwright and Google Chrome available. These are
 test dependencies only, with a scripted producer. CI runs
-`node tests/images.cjs`, which checks that redraws reuse loaded images; run the
-others locally.
+`node tests/images.cjs`, which checks that redraws reuse loaded images, and
+`node tests/copy.cjs`, which checks the copy button; run the others locally.
 
 CI checks every pull request on Linux, macOS and Windows, and builds all six
 release targets. A `v*` tag creates a draft release with `SHA256SUMS`; a

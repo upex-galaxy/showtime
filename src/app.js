@@ -61,6 +61,7 @@ function translate() {
   $("branches").ariaLabel = t("Historial", "History");
   hint();
   theme(sessionStorage.theme === "light");
+  for (const button of world.querySelectorAll(".copy")) copyState(button);
   indicate(activity);
   $("language").ariaLabel = t("Cambiar a inglés", "Switch to Spanish");
   $("language").ariaPressed = String(root.lang === "es");
@@ -235,6 +236,64 @@ function route(a, b, boxes) {
       [b.x, b.y],
     ]
   );
+}
+// Screen pixels; paintCamera counter-scales the button when zoomed out.
+const copySize = 28;
+function copyState(button, state = button.dataset.state) {
+  button.dataset.state = state || "";
+  button.textContent =
+    state === "copied"
+      ? t("Copiado", "Copied")
+      : state === "failed"
+        ? t("No se copió", "Not copied")
+        : "⧉";
+  button.title = button.ariaLabel = t("Copiar", "Copy");
+}
+async function copyText(value) {
+  try {
+    await navigator.clipboard.writeText(value);
+    return true;
+  } catch {
+    // No Clipboard API, or permission denied: copy through a hidden field.
+    const field = make("textarea", value),
+      focused = document.activeElement;
+    field.style.cssText = "position:fixed;opacity:0";
+    document.body.append(field);
+    field.select();
+    const done = document.execCommand("copy");
+    field.remove();
+    focused?.focus();
+    return done;
+  }
+}
+// A sibling of the node label, which is itself a button.
+function copyButton(id, value, b) {
+  const el = make("button");
+  el.type = "button";
+  el.className = "copy";
+  el.dataset.copy = id;
+  el.style.left = b.x + b.w / 2 - 2 + "px";
+  el.style.top = b.y - b.h / 2 + 2 + "px";
+  copyState(el);
+  let timer;
+  el.onclick = async (e) => {
+    e.stopPropagation();
+    const done = await copyText(value);
+    copyState(el, done ? "copied" : "failed");
+    el.setAttribute("aria-live", "polite");
+    clearTimeout(timer);
+    timer = setTimeout(() => copyState(el, ""), 1500);
+  };
+  world.append(el);
+}
+// Keep a label clear of the corner that holds the copy button.
+function beside(area, b, left, room) {
+  const edge = b.x + b.w / 2 - room,
+    over = area.x + area.w / 2 - edge;
+  if (over <= 0 || area.y - area.h / 2 >= b.y - b.h / 2 + room) return area;
+  // Left aligned code only gives up its right side; centered text stays centered.
+  const w = Math.max(area.w / 2, area.w - (left ? over : over * 2));
+  return { ...area, x: left ? area.x - (area.w - w) / 2 : area.x, w };
 }
 // One element per node and image, moved between redraws so that nothing reloads.
 const pictures = new Map();
@@ -569,7 +628,19 @@ function render(cursor, ops = []) {
       world.lastChild.style.color = ink;
       continue;
     }
-    if (!text && !["badge", "pill"].includes(shape)) continue;
+    const code = shape === "code" || shape === "terminal",
+      value = opt.copy ?? (code ? text : "");
+    if (value)
+      area = beside(
+        area,
+        b,
+        code,
+        copySize * Math.max(1, scale / paper.camera.scale) + 4,
+      );
+    if (!text && !["badge", "pill"].includes(shape)) {
+      if (value) copyButton(id, value, b);
+      continue;
+    }
     const el = label(id, text, area);
     el.dataset.shape = shape;
     el.style.color = ink;
@@ -591,6 +662,7 @@ function render(cursor, ops = []) {
           ),
         ) + "px";
     measured.push({ el, area });
+    if (value) copyButton(id, value, b);
   }
   // Shrink only where the authored rectangle needs it. Keep the full text.
   let pendingLabels = measured;
@@ -904,6 +976,7 @@ function paintCamera(duration = 0) {
     : world.style.transform;
   world.getAnimations().forEach((a) => a.cancel());
   world.style.transform = `translate(${x}px,${y}px) scale(${scale / 100})`;
+  world.style.setProperty("--unzoom", Math.max(1, 100 / scale));
   $("percent").textContent =
     (scale < 1 ? scale.toFixed(2) : Math.round(scale)) + "%";
   if (duration && before && !reduce.matches)
@@ -945,7 +1018,7 @@ paper.onpointerdown = (e) => {
     e.button !== 0 ||
     !e.isPrimary ||
     !paper.camera ||
-    e.target.closest("#zoomBar")
+    e.target.closest("#zoomBar, .copy")
   )
     return;
   drag = { id: e.pointerId, x: e.clientX, y: e.clientY };

@@ -29,3 +29,4 @@ jobs:
       # The runner already has Google Chrome, which the script drives.
       - run: npm install --no-save --no-package-lock playwright@1
       - run: PATH="$PWD/target/debug:$PATH" node tests/images.cjs
+      - run: PATH="$PWD/target/debug:$PATH" node tests/copy.cjs

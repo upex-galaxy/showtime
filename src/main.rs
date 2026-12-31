@@ -550,7 +550,7 @@ fn main() -> Result<(), String> {
     match cmd {
         "doctor" => println!(
             "{}",
-            json!({"version":env!("CARGO_PKG_VERSION"),"protocol":1,"os":env::consts::OS,"arch":env::consts::ARCH,"proxy":proxy(),"bridge":"cooperative","features":["images"]})
+            json!({"version":env!("CARGO_PKG_VERSION"),"protocol":1,"os":env::consts::OS,"arch":env::consts::ARCH,"proxy":proxy(),"bridge":"cooperative","features":["images","copy"]})
         ),
         "start" => {
             let (goal, lang, idle) = start_options(&args[2..])?;
