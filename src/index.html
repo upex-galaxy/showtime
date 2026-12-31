@@ -355,6 +355,38 @@
     .label[data-shape="tabs"] span {
       flex: 1;
     }
+    #world .copy {
+      position: absolute;
+      z-index: 1;
+      translate: -100% 0;
+      scale: var(--unzoom, 1);
+      transform-origin: top right;
+      min-width: 28px;
+      min-height: 28px;
+      height: 28px;
+      padding: 0 6px;
+      border: 1px solid var(--soft);
+      border-radius: 8px;
+      background: var(--surface);
+      color: var(--text);
+      font: 600 14px/1 system-ui;
+      white-space: nowrap;
+      cursor: pointer;
+    }
+    #world .copy:hover {
+      border-color: var(--accent);
+      color: var(--accent);
+    }
+    #world .copy[data-state="copied"] {
+      border-color: var(--green);
+      background: var(--greenFill);
+      color: var(--green);
+    }
+    #world .copy[data-state="failed"] {
+      border-color: var(--red);
+      background: var(--redFill);
+      color: var(--red);
+    }
     .note,
     #rail {
       font: italic 20px/1.4 Georgia;

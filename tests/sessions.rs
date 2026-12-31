@@ -412,10 +412,10 @@ fn images_are_validated_deduplicated_private_and_removed() {
 }
 
 #[test]
-fn doctor_reports_image_support() {
+fn doctor_reports_supported_features() {
     let home = Home::new("doctor");
     let info: V = serde_json::from_slice(&home.run(&["doctor", "--json"]).stdout).unwrap();
-    assert_eq!(info["features"], json!(["images"]));
+    assert_eq!(info["features"], json!(["images", "copy"]));
     assert_eq!(info["protocol"], 1);
     assert_eq!(info["version"], env!("CARGO_PKG_VERSION"));
 }

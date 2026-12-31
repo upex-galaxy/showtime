@@ -133,7 +133,7 @@ fn validate_put(o: &V, n: usize, assets: &HashSet<String>) -> Result<()> {
                 if shape == "image" {
                     "z asset fit"
                 } else {
-                    "z pose points"
+                    "z pose points copy"
                 }
             ) && opt
                 .get("z")
@@ -146,6 +146,7 @@ fn validate_put(o: &V, n: usize, assets: &HashSet<String>) -> Result<()> {
             ),
             "pose"
         );
+        check!(opt.get("copy").is_none_or(|c| words(c, 200)), "copy");
     }
     match shape {
         "image" => {
@@ -492,4 +493,33 @@ fn labels_and_captions_are_plain_text() {
             assert_eq!(apply(&mut json!({}), &ops).is_ok(), valid, "{sample}");
         }
     }
+}
+
+#[test]
+fn copy_values_are_short_plain_text_on_drawn_shapes() {
+    let assets = HashSet::from(["frame".to_owned()]);
+    let accepts = |shape: &str, options: V| {
+        let ops = json!([["put", "a", shape, 0, 0, 4, 2, "Run", "ink", options]]);
+        resolve(&mut json!({}), &ops, &mut vec![], &assets).is_ok()
+    };
+    for shape in ["box", "code", "terminal", "badge", "text", "person"] {
+        assert!(accepts(shape, json!({"copy": "cargo test --locked"})));
+    }
+    assert!(accepts(
+        "line",
+        json!({"points": [[0, 0], [1, 1]], "copy": "x"})
+    ));
+    assert!(accepts("code", json!({"copy": "é".repeat(200)})));
+    for value in [
+        json!(""),
+        json!("   "),
+        json!("é".repeat(201)),
+        json!("<script>"),
+        json!(7),
+        V::Null,
+    ] {
+        assert!(!accepts("code", json!({"copy": value})), "{value}");
+    }
+    assert!(accepts("image", json!({"asset": "frame"})));
+    assert!(!accepts("image", json!({"asset": "frame", "copy": "x"})));
 }
